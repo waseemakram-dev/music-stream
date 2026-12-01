@@ -8,6 +8,7 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  writeBatch,
   type Timestamp,
 } from "firebase/firestore";
 import { db } from "./firebase";
@@ -49,6 +50,25 @@ export async function recordPlayedTrack(uid: string, track: LibraryTrack) {
     ...trackData(track),
     playedAt: serverTimestamp(),
   });
+}
+
+export async function importFavoriteTracks(uid: string, tracks: LibraryTrack[]) {
+  const uniqueTracks = Array.from(
+    new Map(tracks.map((track) => [track.videoId, track])).values()
+  );
+
+  for (let offset = 0; offset < uniqueTracks.length; offset += 400) {
+    const batch = writeBatch(db);
+    for (const track of uniqueTracks.slice(offset, offset + 400)) {
+      batch.set(doc(db, "users", uid, "favorites", track.videoId), {
+        ...trackData(track),
+        savedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  }
+
+  return uniqueTracks.length;
 }
 
 export function subscribeToLibrary(uid: string, callback: (favorites: LibraryTrack[], history: LibraryTrack[]) => void) {

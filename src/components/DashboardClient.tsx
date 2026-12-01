@@ -8,6 +8,7 @@ import { useAuth } from "./AuthProvider";
 import { MusicIcon, PlusIcon, UsersIcon } from "./Icons";
 import { createRoom, joinRoom } from "@/lib/rooms";
 import { subscribeToLibrary, type LibraryTrack } from "@/lib/library";
+import YouTubeImport from "./YouTubeImport";
 
 function TrackGrid({ title, tracks, empty }: { title: string; tracks: LibraryTrack[]; empty: string }) {
   return (
@@ -79,6 +80,8 @@ export default function DashboardClient() {
         {error && <p role="alert" className="mt-4 rounded-lg bg-red-500/10 px-4 py-3 text-sm text-red-300">{error}</p>}
 
         {recent.length > 0 && <section className="mt-9"><h2 className="mb-4 text-2xl font-extrabold">Recent rooms</h2><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{recent.map((room) => <Link key={room.code} href={`/room/${room.code}`} className="flex items-center gap-3 rounded-lg bg-[#181818] p-3 transition hover:bg-[#282828]"><span className="flex h-12 w-12 shrink-0 items-center justify-center rounded bg-gradient-to-br from-[#1ed760] to-[#07542a] text-black"><MusicIcon className="h-5 w-5" /></span><span className="min-w-0"><span className="block truncate text-sm font-bold">{room.name}</span><span className="text-xs text-zinc-400">Room · {room.code}</span></span></Link>)}</div></section>}
+
+        {user && !user.isAnonymous && <YouTubeImport uid={user.uid} />}
 
         <TrackGrid title="Your favorites" tracks={favorites} empty="Songs you favorite in a room will appear here." />
         <TrackGrid title="Recently played" tracks={history} empty="Your listening history will appear after you play a song." />
