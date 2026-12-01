@@ -8,6 +8,7 @@ import { createRoom, roomRef } from "@/lib/rooms";
 import { serverTimestamp, updateDoc } from "firebase/firestore";
 import { useAuth } from "./AuthProvider";
 import { useRouter } from "next/navigation";
+import { loadYouTubeApi } from "@/lib/youtube";
 
 const CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
 const YOUTUBE_SCOPE = "https://www.googleapis.com/auth/youtube.readonly";
@@ -173,12 +174,51 @@ async function loadPlaylistTracks(playlistId: string, accessToken: string) {
   return tracks;
 }
 
+async function loadMixTracks(playlistId: string, container: HTMLDivElement): Promise<LibraryTrack[]> {
+  const YT = await loadYouTubeApi();
+  return new Promise((resolve, reject) => {
+    const playerRef = { current: undefined as YT.Player | undefined };
+    let settled = false;
+    let poll: number | undefined;
+    const timeout = window.setTimeout(() => finish(new Error("YouTube could not load this Mix in the player.")), 15_000);
+    function finish(error?: Error, ids?: string[]) {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeout);
+      if (poll !== undefined) window.clearInterval(poll);
+      if (error) { playerRef.current?.destroy(); reject(error); return; }
+      Promise.all((ids ?? []).map(async (videoId) => {
+        const { fetchVideoMeta } = await import("@/lib/youtube");
+        const meta = await fetchVideoMeta(videoId);
+        return { videoId, ...meta };
+      })).then(resolve, reject).finally(() => playerRef.current?.destroy());
+    }
+    const target = document.createElement("div");
+    container.appendChild(target);
+    playerRef.current = new YT.Player(target, {
+      width: 240, height: 200,
+      playerVars: { origin: window.location.origin, enablejsapi: 1 },
+      events: {
+        onReady: (event) => {
+          event.target.cuePlaylist({ list: playlistId, listType: "playlist" });
+          poll = window.setInterval(() => {
+            const ids = event.target.getPlaylist();
+            if (ids?.length) finish(undefined, ids);
+          }, 500);
+        },
+        onError: () => finish(new Error("YouTube did not make this Mix available in the embedded player.")),
+      },
+    });
+  });
+}
+
 export default function YouTubeImport({ uid }: { uid: string }) {
   const router = useRouter();
   const { displayName } = useAuth();
   const [playlistUrl, setPlaylistUrl] = useState("");
   const [preview, setPreview] = useState<LibraryTrack[]>([]);
   const actionRef = useRef(false);
+  const mixPlayerRef = useRef<HTMLDivElement>(null);
   const [scriptReady, setScriptReady] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [playlists, setPlaylists] = useState<YouTubePlaylist[]>([]);
@@ -197,11 +237,13 @@ export default function YouTubeImport({ uid }: { uid: string }) {
       if (!["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"].includes(url.hostname)) throw new Error("Paste a YouTube playlist link.");
       const id = url.searchParams.get("list");
       if (!id) throw new Error("Copy a playlist link containing list=.");
-      if (/^(RD|RDCM|RDCLAK)/i.test(id)) {
-        throw new Error("This is a YouTube Mix. Generated Mixes are not exposed as playlists by YouTube's API. Save the songs to a normal playlist, then import that playlist link.");
-      }
       let tracks: LibraryTrack[];
-      try { tracks = await loadPlaylistTracks(id, accessTokenRef.current); }
+      try {
+        if (/^RD/i.test(id)) {
+          if (!mixPlayerRef.current) throw new Error("Mix player is unavailable.");
+          tracks = await loadMixTracks(id, mixPlayerRef.current);
+        } else tracks = await loadPlaylistTracks(id, accessTokenRef.current);
+      }
       catch { throw new Error(id.startsWith("RD") ? "YouTube does not expose this Mix through its API. Save its songs to a normal playlist and paste that link." : "Playlist unavailable. Check visibility or connect its owner's Google account."); }
       const unique = Array.from(new Map(tracks.map((track) => [track.videoId, track])).values());
       if (!unique.length) throw new Error("No accessible tracks. YouTube-generated Mixes may be unavailable through the API.");
@@ -322,6 +364,7 @@ export default function YouTubeImport({ uid }: { uid: string }) {
       {(error || message) && <div className={`mx-6 mb-5 rounded-lg px-4 py-3 text-sm sm:mx-7 ${error ? "bg-red-500/10 text-red-300" : "bg-[#1ed760]/10 text-[#66e993]"}`}>{error || message}</div>}
 
       <div className="border-t border-white/10 p-6">
+        <div ref={mixPlayerRef} aria-label="YouTube Mix preview player" />
         <h3 className="mb-3 font-bold">Import a playlist link</h3>
         <form onSubmit={fetchLink} className="flex flex-col gap-3 sm:flex-row">
           <input aria-label="YouTube playlist URL" type="url" required value={playlistUrl} onChange={(event) => setPlaylistUrl(event.target.value)} placeholder="https://www.youtube.com/playlist?list=…" className="spotify-input flex-1" />
