@@ -4,6 +4,10 @@ import { useRef, useState } from "react";
 import Script from "next/script";
 import { importFavoriteTracks, type LibraryTrack } from "@/lib/library";
 import { MusicIcon } from "./Icons";
+import { createRoom, roomRef } from "@/lib/rooms";
+import { serverTimestamp, updateDoc } from "firebase/firestore";
+import { useAuth } from "./AuthProvider";
+import { useRouter } from "next/navigation";
 
 const CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
 const YOUTUBE_SCOPE = "https://www.googleapis.com/auth/youtube.readonly";
@@ -74,8 +78,8 @@ interface PlaylistItemsResponse {
 }
 
 async function youtubeRequest<T>(path: string, accessToken: string): Promise<T> {
-  const response = await fetch(`https://www.googleapis.com/youtube/v3/${path}`, {
-    headers: { Authorization: `Bearer ${accessToken}` },
+  const response = await fetch(`https://www.googleapis.com/youtube/v3/${path}${accessToken ? "" : `&key=${process.env.NEXT_PUBLIC_YOUTUBE_API_KEY || ""}`}`, {
+    headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
   });
   if (!response.ok) {
     const data = await response.json().catch(() => null);
@@ -149,7 +153,6 @@ async function loadPlaylistTracks(playlistId: string, accessToken: string) {
           item.snippet.thumbnails?.default?.url ||
           `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
       });
-      if (tracks.length >= 500) return tracks;
     }
     pageToken = page.nextPageToken || "";
   } while (pageToken);
@@ -158,6 +161,11 @@ async function loadPlaylistTracks(playlistId: string, accessToken: string) {
 }
 
 export default function YouTubeImport({ uid }: { uid: string }) {
+  const router = useRouter();
+  const { displayName } = useAuth();
+  const [playlistUrl, setPlaylistUrl] = useState("");
+  const [preview, setPreview] = useState<LibraryTrack[]>([]);
+  const actionRef = useRef(false);
   const [scriptReady, setScriptReady] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [playlists, setPlaylists] = useState<YouTubePlaylist[]>([]);
@@ -165,6 +173,47 @@ export default function YouTubeImport({ uid }: { uid: string }) {
   const [message, setMessage] = useState("");
   const [importingId, setImportingId] = useState<string | null>(null);
   const accessTokenRef = useRef("");
+
+  const fetchLink = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (actionRef.current) return;
+    actionRef.current = true;
+    setImportingId("link"); setError(""); setMessage(""); setPreview([]);
+    try {
+      const url = new URL(playlistUrl);
+      if (!["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"].includes(url.hostname)) throw new Error("Paste a YouTube playlist link.");
+      const id = url.searchParams.get("list");
+      if (!id) throw new Error("Copy a playlist link containing list=.");
+      let tracks: LibraryTrack[];
+      try { tracks = await loadPlaylistTracks(id, accessTokenRef.current); }
+      catch { throw new Error(id.startsWith("RD") ? "YouTube does not expose this Mix through its API. Save its songs to a normal playlist and paste that link." : "Playlist unavailable. Check visibility or connect its owner's Google account."); }
+      const unique = Array.from(new Map(tracks.map((track) => [track.videoId, track])).values());
+      if (!unique.length) throw new Error("No accessible tracks. YouTube-generated Mixes may be unavailable through the API.");
+      setPreview(unique); setMessage(`${unique.length} available tracks fetched.`);
+    } catch (err) { setError(err instanceof Error ? err.message : "Couldn't fetch playlist."); }
+    finally { actionRef.current = false; setImportingId(null); }
+  };
+
+  const handlePreview = async (play: boolean) => {
+    if (actionRef.current || !preview.length) return;
+    actionRef.current = true; setImportingId("preview"); setError("");
+    try {
+      if (play) {
+        if (preview.length > 500) throw new Error("Room limit is 500 tracks. Save all tracks to favorites or choose a smaller playlist.");
+        const code = await createRoom(uid, displayName, "Imported playlist");
+        const [first, ...rest] = preview;
+        await updateDoc(roomRef(code), {
+          current: { ...first, status: "playing", position: 0, updatedAt: serverTimestamp() },
+          queue: rest.map((track) => ({ ...track, addedBy: uid, addedByName: displayName })),
+        });
+        router.push(`/room/${code}`);
+      } else {
+        await importFavoriteTracks(uid, preview);
+        setMessage(`${preview.length} tracks saved to favorites.`);
+      }
+    } catch (err) { setError(err instanceof Error ? err.message : "Operation failed."); }
+    finally { actionRef.current = false; setImportingId(null); }
+  };
 
   const connect = () => {
     if (!CLIENT_ID) {
@@ -256,6 +305,15 @@ export default function YouTubeImport({ uid }: { uid: string }) {
 
       {(error || message) && <div className={`mx-6 mb-5 rounded-lg px-4 py-3 text-sm sm:mx-7 ${error ? "bg-red-500/10 text-red-300" : "bg-[#1ed760]/10 text-[#66e993]"}`}>{error || message}</div>}
 
+      <div className="border-t border-white/10 p-6">
+        <h3 className="mb-3 font-bold">Import a playlist link</h3>
+        <form onSubmit={fetchLink} className="flex flex-col gap-3 sm:flex-row">
+          <input aria-label="YouTube playlist URL" type="url" required value={playlistUrl} onChange={(event) => setPlaylistUrl(event.target.value)} placeholder="https://www.youtube.com/playlist?list=…" className="spotify-input flex-1" />
+          <button disabled={!!importingId} className="spotify-button spotify-button-primary">{importingId === "link" ? "Fetching…" : "Fetch tracks"}</button>
+        </form>
+        <p className="mt-2 text-sm text-zinc-400">Public and unlisted playlists work by link. Connect YouTube for private playlists. Some generated Mixes are unavailable.</p>
+        {preview.length > 0 && <div className="mt-4"><div className="flex flex-wrap gap-3"><button disabled={!!importingId} onClick={() => handlePreview(false)} className="spotify-button spotify-button-secondary">Save all to favorites</button><button disabled={!!importingId} onClick={() => handlePreview(true)} className="spotify-button spotify-button-primary">Play in a new room</button></div><ol className="mt-4 max-h-64 overflow-y-auto">{preview.map((track, index) => <li key={track.videoId} className="truncate py-2 text-sm text-zinc-300">{index + 1}. {track.title}</li>)}</ol></div>}
+      </div>
       {playlists.length > 0 && (
         <div className="border-t border-white/10 p-4 sm:p-6">
           <div className="grid gap-2 md:grid-cols-2">
@@ -272,7 +330,7 @@ export default function YouTubeImport({ uid }: { uid: string }) {
               </div>
             ))}
           </div>
-          <p className="mt-3 px-3 text-xs text-zinc-500">Up to 500 available videos are imported per playlist. Existing favorites are kept without duplicates.</p>
+          <p className="mt-3 px-3 text-xs text-zinc-500">All available videos are fetched across playlist pages. Existing favorites are kept without duplicates.</p>
         </div>
       )}
     </section>

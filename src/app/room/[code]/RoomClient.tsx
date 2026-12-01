@@ -92,14 +92,16 @@ export default function RoomClient({ code }: { code: string }) {
 
   const current = room?.current;
   useEffect(() => {
-    if (!user || !isRegistered || !current?.videoId) return;
-    recordPlayedTrack(user.uid, {
-      videoId: current.videoId,
+    if (!user || !isRegistered || !current?.videoId || !localPlaying) return;
+    const videoId = current.videoId;
+    const timer = setTimeout(() => { recordPlayedTrack(user.uid, {
+      videoId,
       title: current.title,
       thumbnail: current.thumbnail,
       author: current.author,
-    }).catch(() => undefined);
-  }, [current?.author, current?.thumbnail, current?.title, current?.videoId, isRegistered, user]);
+    }).catch(() => undefined); }, 30_000);
+    return () => clearTimeout(timer);
+  }, [current?.author, current?.thumbnail, current?.title, current?.videoId, isRegistered, user, localPlaying]);
   // Older rooms may contain repeated entries from the previous add flow.
   // Keep the UI clean while new writes are protected transactionally.
   const visibleQueue = room

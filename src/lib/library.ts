@@ -9,6 +9,7 @@ import {
   serverTimestamp,
   setDoc,
   writeBatch,
+  runTransaction,
   type Timestamp,
 } from "firebase/firestore";
 import { db } from "./firebase";
@@ -46,9 +47,19 @@ export async function setFavorite(uid: string, track: LibraryTrack, saved: boole
 }
 
 export async function recordPlayedTrack(uid: string, track: LibraryTrack) {
-  await setDoc(doc(db, "users", uid, "history", track.videoId), {
-    ...trackData(track),
-    playedAt: serverTimestamp(),
+  const ref = doc(db, "users", uid, "history", track.videoId);
+  await runTransaction(db, async (tx) => {
+    const snapshot = await tx.get(ref);
+    const previous = snapshot.data();
+    // Avoid counting refreshes, multiple tabs and pause/resume as new listens.
+    if (previous?.playedAt && Date.now() - previous.playedAt.toMillis() < 120_000) return;
+    const playCount = (previous?.playCount ?? 0) + 1;
+    tx.set(ref, { ...trackData(track), playCount, playedAt: serverTimestamp() });
+    if (playCount === 3) {
+      tx.set(doc(db, "users", uid, "favorites", track.videoId), {
+        ...trackData(track), savedAt: serverTimestamp(), autoFavorite: true,
+      });
+    }
   });
 }
 
