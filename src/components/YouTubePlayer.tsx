@@ -91,6 +91,8 @@ const YouTubePlayer = forwardRef<PlayerHandle, Props>(function YouTubePlayer(
           playerVars: {
             autoplay: 0,
             controls: 0,
+            enablejsapi: 1,
+            origin: window.location.origin,
             disablekb: 1,
             fs: 0,
             modestbranding: 1,
@@ -120,7 +122,9 @@ const YouTubePlayer = forwardRef<PlayerHandle, Props>(function YouTubePlayer(
     return () => {
       cancelled = true;
       try {
-        playerRef.current?.destroy();
+        if (playerRef.current && typeof playerRef.current.destroy === "function") {
+          playerRef.current.destroy();
+        }
       } catch {
         // ignore
       }
