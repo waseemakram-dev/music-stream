@@ -1,0 +1,33 @@
+rules_version = '2';
+
+// Stream — listen together.
+// Paste these rules in Firebase console → Firestore Database → Rules.
+// They let any signed-in user (anonymous sign-in counts) create and join
+// rooms, and update the rooms they are in. Nobody can delete a room.
+// For tighter security later, restrict updates to members of that room.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isRegistered() {
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+
+    match /rooms/{code} {
+      allow read: if request.auth != null;
+      allow create: if isRegistered();
+      allow update: if isRegistered()
+        || (request.auth != null
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members']));
+      allow delete: if false;
+    }
+
+    // Personal music library is only available to permanent accounts.
+    // Anonymous invite guests can listen in rooms but cannot save user data.
+    match /users/{userId}/{collectionName}/{trackId} {
+      allow read, write: if request.auth != null
+        && request.auth.uid == userId
+        && isRegistered()
+        && (collectionName == 'favorites' || collectionName == 'history');
+    }
+  }
+}
