@@ -43,6 +43,11 @@ export default function HomePage() {
       </section>
 
       <section className="w-full bg-[#1ed760] px-5 py-16 text-center text-black sm:px-10 sm:py-24"><h2 className="text-4xl font-black tracking-[-0.05em] sm:text-6xl">Bring everyone into the same song.</h2><p className="mx-auto mt-4 max-w-xl text-base font-medium text-black/70">Create your account, open a room and send one invite link.</p><Link href={isRegistered ? "/dashboard" : "/register"} className="spotify-button mt-8 bg-black px-8 text-white">{isRegistered ? "Open dashboard" : "Get started"}</Link></section>
+
+      <footer className="flex w-full flex-col items-center justify-between gap-4 border-t border-white/10 bg-black px-5 py-8 text-sm text-zinc-500 sm:flex-row sm:px-10">
+        <p>© 2026 Stream. Listen together.</p>
+        <div className="flex items-center gap-6 font-semibold"><Link href="/privacy" className="hover:text-white">Privacy Policy</Link><Link href="/terms" className="hover:text-white">Terms of Service</Link></div>
+      </footer>
     </main>
   );
 }
