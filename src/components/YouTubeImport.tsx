@@ -78,9 +78,22 @@ interface PlaylistItemsResponse {
 }
 
 async function youtubeRequest<T>(path: string, accessToken: string): Promise<T> {
-  const response = await fetch(`https://www.googleapis.com/youtube/v3/${path}${accessToken ? "" : `&key=${process.env.NEXT_PUBLIC_YOUTUBE_API_KEY || ""}`}`, {
-    headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
-  });
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 15_000);
+  let response: Response;
+  try {
+    response = await fetch(`https://www.googleapis.com/youtube/v3/${path}${accessToken ? "" : `&key=${process.env.NEXT_PUBLIC_YOUTUBE_API_KEY || ""}`}`, {
+      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+      signal: controller.signal,
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw new Error("YouTube took too long to respond. Try again or use a normal playlist link.");
+    }
+    throw error;
+  } finally {
+    window.clearTimeout(timeout);
+  }
   if (!response.ok) {
     const data = await response.json().catch(() => null);
     const message = data?.error?.message;
@@ -184,6 +197,9 @@ export default function YouTubeImport({ uid }: { uid: string }) {
       if (!["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"].includes(url.hostname)) throw new Error("Paste a YouTube playlist link.");
       const id = url.searchParams.get("list");
       if (!id) throw new Error("Copy a playlist link containing list=.");
+      if (/^(RD|RDCM|RDCLAK)/i.test(id)) {
+        throw new Error("This is a YouTube Mix. Generated Mixes are not exposed as playlists by YouTube's API. Save the songs to a normal playlist, then import that playlist link.");
+      }
       let tracks: LibraryTrack[];
       try { tracks = await loadPlaylistTracks(id, accessTokenRef.current); }
       catch { throw new Error(id.startsWith("RD") ? "YouTube does not expose this Mix through its API. Save its songs to a normal playlist and paste that link." : "Playlist unavailable. Check visibility or connect its owner's Google account."); }
